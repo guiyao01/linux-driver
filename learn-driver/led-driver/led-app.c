@@ -6,7 +6,7 @@
 #include <sys/ioctl.h>
 
 #define LED_DEVICE_ON  _IO('L',0x01)
-#define LED_DEVICE_OFF _IO('l',0x02)
+#define LED_DEVICE_OFF _IO('L',0x02)
 
 int main(){
 	int fd,ret;

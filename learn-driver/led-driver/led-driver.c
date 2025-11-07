@@ -1,3 +1,4 @@
+#include "asm/io.h"
 #include "linux/cdev.h"
 #include "linux/err.h"
 #include "linux/export.h"
@@ -10,17 +11,24 @@
 #include <linux/module.h>
 #include <linux/device.h>
 
+#define LED_MUXIO_REGPHY_ADDR 0x20E00B0
+#define LED_GPIO_BASE_ADDR 0x209C000
+#define LED_GPIO_ADDR_SIZE 0x8
+#define GPIO_DATREG_OFFSET 0x0
+#define GPIO_DIRREG_OFFSET 0x4
 
 #define LED_DEVICE_MAJOR 240
 #define LED_DEVICE_MINOR 0
 
 #define LED_DEVICE_ON  _IO('L',0x01)
-#define LED_DEVICE_OFF _IO('l',0x02)
+#define LED_DEVICE_OFF _IO('L',0x02)
 
 MODULE_LICENSE("GPL v2");
 
 struct led_device{
     dev_t devid;
+    void *gpio_muxio_reg;
+    void *gpio_con_reg;
     struct device *dev;
     struct class *class;
     struct cdev led_cdev;
@@ -29,13 +37,56 @@ struct led_device{
 //character deivce create and mem allocate
 struct led_device *pled;
 
+void led_init(void){
+    int regval = readl(pled->gpio_muxio_reg);
+    regval &= ~(0xf << 0);
+    regval |=  (0x5 << 0);
+    writel(regval, pled->gpio_muxio_reg);
+
+    regval = readl(pled->gpio_con_reg + GPIO_DIRREG_OFFSET);
+    regval |= (1 << 27);
+    writel(regval,pled->gpio_con_reg + GPIO_DIRREG_OFFSET);
+}
+
+void led_on(void){
+    int regval = readl(pled->gpio_con_reg + GPIO_DATREG_OFFSET);
+    regval |= (1 << 27);
+    writel(regval,pled->gpio_con_reg + GPIO_DATREG_OFFSET);
+}
+
+void led_off(void){
+    int regval = readl(pled->gpio_con_reg + GPIO_DATREG_OFFSET);
+    regval &= ~(1 << 27);
+    writel(regval,pled->gpio_con_reg + GPIO_DATREG_OFFSET);
+}
+
 static int led_device_open(struct inode *inode,struct file *file){
     printk("led device open\n");
+
+    pled->gpio_muxio_reg = ioremap(LED_MUXIO_REGPHY_ADDR, 0x4);
+    if(!pled->gpio_muxio_reg){
+        printk("Fail to ioremap led gpio muxio reg\n");
+        return -ENOMEM;
+    }
+
+    pled->gpio_con_reg = ioremap(LED_GPIO_BASE_ADDR,0x8);
+    if(!pled->gpio_con_reg){
+        printk("Fail to ioremap led gpio con reg\n");
+        iounmap(pled->gpio_muxio_reg);
+        return -ENOMEM;
+    }
+
+    led_init();
+
     return 0;
 }
 
 static int led_device_release(struct inode *inode,struct file *file){
     printk("led device release\n");
+    iounmap(pled->gpio_muxio_reg);
+    iounmap(pled->gpio_con_reg);
+
+    led_off();
     return 0;
 }
 
@@ -43,9 +94,11 @@ static long led_device_ioctl(struct file *file,unsigned int cmd,unsigned long ar
     switch(cmd){
         case LED_DEVICE_ON:
             printk("led device on\n");
+            led_on();
             break;
         case LED_DEVICE_OFF:
             printk("led device off\n");
+            led_off();
             break;
     }
     return 0;
